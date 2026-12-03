@@ -249,6 +249,11 @@ pub fn explain(path: &Path) -> Result<Explanation, String> {
         }
     }
 
+    if matches!(verdict, Verdict::Cleanable(_)) {
+        if let Err(reason) = cleanup::keep_downloads(&p, &cleanup::download_paths(&adapters)) {
+            verdict = Verdict::Keep(reason);
+        }
+    }
     if facts.is_empty() {
         facts.push("agentdisk does not know this folder. It is never planned for cleanup.".into());
     }
