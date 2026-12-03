@@ -771,6 +771,82 @@ pub fn list_plans() -> Vec<PlanSummary> {
     out
 }
 
+/// What `plans --prune` removed (or would remove) and what it left alone for a
+/// reason the user should hear about.
+#[derive(Debug, Default)]
+pub struct PruneReport {
+    pub removed: Vec<PlanSummary>,
+    /// Plan files left alone that need a word: (id, why).
+    pub kept: Vec<(String, String)>,
+    /// Plans left alone because they are in use (applied) or too new.
+    pub kept_count: usize,
+    /// Plan files that could not be removed: (id, why).
+    pub failed: Vec<(String, String)>,
+}
+
+/// True when the plan has a journal file that cannot be read as one: what is in
+/// quarantine for it is unknown, so its plan file must stay.
+fn journal_unreadable(plan_id: &str) -> bool {
+    match fs::read_to_string(journal_path(plan_id)) {
+        Ok(text) => json::parse(&text)
+            .map(|v| v.as_arr().is_none())
+            .unwrap_or(true),
+        Err(e) => e.kind() != io::ErrorKind::NotFound,
+    }
+}
+
+/// Remove the saved plan files nobody needs any more: state `empty`, `restored`
+/// or `purged`, and `not applied` plans older than `older_than_days`. Never an
+/// `applied` plan (`restore` and `purge --plan` need its id), never an
+/// unreadable file, and never anything outside the plans folder: each path is
+/// built from a checked id. With `dry_run` nothing is removed.
+pub fn prune_plans(older_than_days: u64, dry_run: bool) -> PruneReport {
+    let now = size::now_secs();
+    let min_age_secs = older_than_days.saturating_mul(86_400);
+    let mut report = PruneReport::default();
+    for plan in list_plans() {
+        if let Some(why) = &plan.error {
+            report
+                .kept
+                .push((plan.id.clone(), format!("unreadable, left alone: {why}")));
+            continue;
+        }
+        if check_plan_id(&plan.id).is_err() {
+            report
+                .kept
+                .push((plan.id.clone(), "not a valid plan id, left alone".into()));
+            continue;
+        }
+        let unused = plan
+            .state
+            .split(", ")
+            .all(|s| matches!(s, "restored" | "purged"));
+        let stale = plan.state == "not applied"
+            && plan.created > 0
+            && now.saturating_sub(plan.created) >= min_age_secs;
+        if !(plan.state == "empty" || unused || stale) {
+            report.kept_count += 1;
+            continue;
+        }
+        if journal_unreadable(&plan.id) {
+            report.kept.push((
+                plan.id.clone(),
+                "its quarantine journal cannot be read, left alone".into(),
+            ));
+            continue;
+        }
+        if !dry_run {
+            let path = plans_dir().join(format!("{}.json", plan.id));
+            if let Err(e) = fs::remove_file(&path) {
+                report.failed.push((plan.id.clone(), e.to_string()));
+                continue;
+            }
+        }
+        report.removed.push(plan);
+    }
+    report
+}
+
 pub fn plans_to_json(plans: &[PlanSummary]) -> Value {
     let list = plans
         .iter()
