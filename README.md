@@ -78,7 +78,8 @@ On Windows you can run `.\scripts\install.ps1` instead. Check it works: `agentdi
 | `compact <dir>` | Windows WOF compression for read-mostly folders | Compresses |
 | `mcp` | MCP server on stdio | No |
 
-Every read command has `--json`. Save your projects folder once with `agentdisk config --init`.
+Every read command has `--json`. See the [JSON formats and examples](docs/json.md).
+Save your projects folder once with `agentdisk config --init`.
 The fast `check` also uses configured adapter folders and the `min_free_gb` and
 `max_worktrees` warning limits (both default to 20). Its CLI flags override those limits.
 

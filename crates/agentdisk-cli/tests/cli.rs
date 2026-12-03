@@ -57,6 +57,76 @@ fn files_under(root: &Path) -> Vec<PathBuf> {
     files
 }
 
+#[test]
+fn json_commands_match_the_documented_fields() {
+    use agentdisk_core::json::{parse, Value};
+
+    let home = tmp("json-formats");
+    let projects = home.join("projects");
+    for name in ["blue", "green"] {
+        let project = projects.join(name);
+        fs::create_dir_all(project.join("node_modules")).unwrap();
+        fs::write(project.join("package.json"), "{}").unwrap();
+        fs::write(project.join("package-lock.json"), "{}").unwrap();
+        fs::write(project.join("node_modules/item"), "sample").unwrap();
+    }
+    let path = projects.to_str().unwrap();
+    for (name, extra) in [
+        ("scan", &["-p", path, "--no-agents"][..]),
+        ("advise", &["-p", path, "--no-agents"][..]),
+        ("check", &[][..]),
+        ("size", &[path][..]),
+        ("explain", &[path][..]),
+        ("plan", &["-p", path, "--no-agents"][..]),
+        ("plans", &[][..]),
+        ("adapters", &[][..]),
+    ] {
+        let mut args = vec![name, "--json"];
+        args.extend_from_slice(extra);
+        let (code, out, err) = run(&home, &args);
+        assert_eq!(code, 0, "{name}: {err}");
+        let result = parse(&out).unwrap();
+
+        let heading = format!("## `{name}`");
+        let mut section = include_str!("../../../docs/json.md")
+            .lines()
+            .skip_while(|line| *line != heading)
+            .skip(1)
+            .take_while(|line| !line.starts_with("## "));
+        assert!(
+            section.any(|line| line == "```json"),
+            "no JSON example for {name}"
+        );
+        let example = section
+            .take_while(|line| *line != "```")
+            .collect::<Vec<_>>()
+            .join("\n");
+        let example = parse(&example).unwrap();
+        let (example, records) = match &example {
+            Value::Arr(examples) => (&examples[0], result.as_arr().unwrap()),
+            _ => (&example, std::slice::from_ref(&result)),
+        };
+        assert!(!records.is_empty(), "{name} produced no sample records");
+        let Value::Obj(fields) = example else {
+            panic!("{name} has no example object")
+        };
+        for record in records {
+            for (key, _) in fields {
+                assert!(
+                    record.get(key).is_some(),
+                    "{name} is missing {key}: {record}"
+                );
+            }
+            assert_eq!(
+                record.get("schema_version").and_then(Value::as_u64),
+                Some(1),
+                "{name}"
+            );
+        }
+    }
+    fs::remove_dir_all(home).unwrap();
+}
+
 fn set_mtime(path: &Path, modified: SystemTime) {
     let times = fs::FileTimes::new().set_modified(modified);
     #[cfg(windows)]
