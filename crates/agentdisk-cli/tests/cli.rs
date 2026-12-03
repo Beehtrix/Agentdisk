@@ -812,6 +812,85 @@ fn purge_lists_quarantine_paths_and_leaves_outside_paths_alone() {
 }
 
 #[test]
+fn mcp_explain_and_advise_return_cli_json() {
+    use agentdisk_core::json::{self, Value};
+    use std::io::Write;
+
+    let home = tmp("mcp-json");
+    let transcripts = home.join(".claude/projects");
+    fs::create_dir_all(&transcripts).unwrap();
+    let mut child = bin(&home)
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let tools = [
+        (
+            "agentdisk_explain",
+            Value::obj(vec![
+                ("path", transcripts.to_str().unwrap().into()),
+                ("json", true.into()),
+            ]),
+        ),
+        (
+            "agentdisk_advise",
+            Value::obj(vec![
+                ("projects", Value::Arr(vec![])),
+                ("json", true.into()),
+            ]),
+        ),
+    ];
+    for (id, (name, args)) in tools.into_iter().enumerate() {
+        let params = Value::obj(vec![("name", name.into()), ("arguments", args)]);
+        writeln!(
+            stdin,
+            "{}",
+            Value::obj(vec![
+                ("jsonrpc", "2.0".into()),
+                ("id", id.into()),
+                ("method", "tools/call".into()),
+                ("params", params)
+            ])
+        )
+        .unwrap();
+    }
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let values: Vec<_> = stdout
+        .lines()
+        .map(|line| {
+            let response = json::parse(line).unwrap();
+            let content = response
+                .get("result")
+                .unwrap()
+                .get("content")
+                .unwrap()
+                .as_arr()
+                .unwrap();
+            json::parse(content[0].get("text").unwrap().as_str().unwrap()).unwrap()
+        })
+        .collect();
+    let (code, explain, err) = run(&home, &["explain", transcripts.to_str().unwrap(), "--json"]);
+    assert_eq!(code, 0, "{err}");
+    let (code, advice, err) = run(&home, &["advise", "--json"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        values,
+        [
+            json::parse(&explain).unwrap(),
+            json::parse(&advice).unwrap()
+        ]
+    );
+    assert_eq!(values[0].get("verdict").unwrap().as_str(), Some("keep"));
+    assert!(!home.join("agentdisk").exists());
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
 fn mcp_over_stdio() {
     use std::io::Write;
     let h = tmp("mcp");
