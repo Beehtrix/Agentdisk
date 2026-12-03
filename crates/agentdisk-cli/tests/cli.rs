@@ -763,6 +763,14 @@ fn plans_prune_removes_only_plans_nobody_needs() {
         &applied.trim()[1..applied.trim().len() - 1]
     );
     fs::write(q8.join("journal.json"), both).unwrap(); // part restored, part still applied
+    plan("20260101-000009", now, item);
+    let q9 = quarantine("20260101-000009");
+    fs::create_dir_all(&q9).unwrap();
+    fs::write(
+        q9.join("journal.json"),
+        r#"[{"original":"a","quarantine":"b"}]"#,
+    )
+    .unwrap(); // an entry that cannot be decoded
     fs::write(dir.join("broken.json"), "{ nope").unwrap();
     fs::write(dir.join("notes.txt"), "keep").unwrap();
 
@@ -786,7 +794,7 @@ fn plans_prune_removes_only_plans_nobody_needs() {
             "{out}"
         );
     }
-    for id in ["000005", "000006", "000007", "000008"] {
+    for id in ["000005", "000006", "000007", "000008", "000009"] {
         assert!(
             !out.contains(&format!("Would remove plan 20260101-{id}")),
             "{out}"
@@ -821,6 +829,7 @@ fn plans_prune_removes_only_plans_nobody_needs() {
         "20260101-000006.json",
         "20260101-000007.json",
         "20260101-000008.json",
+        "20260101-000009.json",
         "broken.json",
         "notes.txt",
     ]
@@ -851,6 +860,7 @@ fn plans_prune_removes_only_plans_nobody_needs() {
             "20260101-000006.json",
             "20260101-000007.json",
             "20260101-000008.json",
+            "20260101-000009.json",
             "broken.json",
             "notes.txt"
         ]

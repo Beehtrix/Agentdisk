@@ -784,13 +784,15 @@ pub struct PruneReport {
     pub failed: Vec<(String, String)>,
 }
 
-/// True when the plan has a journal file that cannot be read as one: what is in
-/// quarantine for it is unknown, so its plan file must stay.
+/// True when the plan has a journal file that cannot be read in full: not JSON,
+/// not a list, or with an entry `read_journal` drops. What is in quarantine for
+/// it is then unknown, so its plan file must stay.
 fn journal_unreadable(plan_id: &str) -> bool {
     match fs::read_to_string(journal_path(plan_id)) {
         Ok(text) => json::parse(&text)
-            .map(|v| v.as_arr().is_none())
-            .unwrap_or(true),
+            .ok()
+            .and_then(|v| v.as_arr().map(<[Value]>::len))
+            .is_none_or(|n| n != read_journal(plan_id).len()),
         Err(e) => e.kind() != io::ErrorKind::NotFound,
     }
 }
