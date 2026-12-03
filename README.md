@@ -36,6 +36,14 @@ agentdisk apply <plan-id>        # you type a code; items move to quarantine
 agentdisk restore <plan-id>      # changed your mind? everything goes back
 ```
 
+### Try it on sample data
+
+From a checkout on macOS or Linux, run [`./scripts/sample-projects.sh`](scripts/sample-projects.sh)
+with Git installed. It creates a temporary workspace and prints commands for scanning it,
+making a plan, and trying apply and restore in your terminal. The sample includes old
+Node and Rust builds, a recent build, and two worktrees. Use the printed `explain` command
+to see why the worktree containing a sample `.env` is kept.
+
 ## Why agentdisk?
 
 - **See the real cost of parallel agents.** Every agent worktree gets its own `node_modules`, `.venv`, `target/` or `.godot/`. agentdisk puts them in one table, per agent.
