@@ -784,17 +784,49 @@ pub struct PruneReport {
     pub failed: Vec<(String, String)>,
 }
 
-/// True when the plan has a journal file that cannot be read in full: not JSON,
-/// not a list, or with an entry `read_journal` drops. What is in quarantine for
-/// it is then unknown, so its plan file must stay.
+/// True when what is in quarantine for the plan is unknown, so its plan file must
+/// stay: the journal file cannot be read in full (not JSON, not a list, or with an
+/// entry `read_journal` drops), or there is no journal but an item was moved.
 fn journal_unreadable(plan_id: &str) -> bool {
     match fs::read_to_string(journal_path(plan_id)) {
         Ok(text) => json::parse(&text)
             .ok()
             .and_then(|v| v.as_arr().map(<[Value]>::len))
             .is_none_or(|n| n != read_journal(plan_id).len()),
-        Err(e) => e.kind() != io::ErrorKind::NotFound,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => moved_without_journal(plan_id),
+        Err(_) => true,
     }
+}
+
+/// True when `apply` may have moved an item for this plan but never wrote the
+/// journal (it stopped between the move and the write): the plan's quarantine
+/// folder holds an entry, or an item's parent holds the same-volume fallback
+/// `.agentdisk-quarantine/<plan>-<NNN>-<name>`. The plan file is then the only
+/// record of where the item came from.
+fn moved_without_journal(plan_id: &str) -> bool {
+    let in_quarantine = fs::read_dir(quarantine_dir().join(plan_id))
+        .map(|d| {
+            d.flatten()
+                .any(|e| e.file_name().to_str().is_some_and(is_entry_name))
+        })
+        .unwrap_or(false);
+    if in_quarantine {
+        return true;
+    }
+    let plan = fs::read_to_string(plans_dir().join(format!("{plan_id}.json")))
+        .map_err(|e| e.to_string())
+        .and_then(|t| json::parse(&t))
+        .and_then(|v| plan_from_json(&v));
+    let Ok(plan) = plan else { return true };
+    let prefix = format!("{plan_id}-");
+    plan.items.iter().any(|item| {
+        item.path.parent().is_some_and(|parent| {
+            fs::read_dir(parent.join(".agentdisk-quarantine")).is_ok_and(|d| {
+                d.flatten()
+                    .any(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+            })
+        })
+    })
 }
 
 /// Remove the saved plan files nobody needs any more: state `empty`, `restored`

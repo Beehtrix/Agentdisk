@@ -702,6 +702,49 @@ fn plans_lists_saved_plans_newest_first() {
 }
 
 #[test]
+fn plans_prune_keeps_a_plan_whose_apply_stopped_before_the_journal() {
+    let h = tmp("plans-prune-nojournal");
+    let dir = h.join("agentdisk/plans");
+    fs::create_dir_all(&dir).unwrap();
+    let projects = h.join("projects");
+    fs::create_dir_all(&projects).unwrap();
+    // Three plans from long ago, never journalled, each with one item.
+    let plan = |id: &str, name: &str| {
+        let path = projects.join(name).to_string_lossy().replace('\\', "\\\\");
+        fs::write(
+            dir.join(format!("{id}.json")),
+            format!(
+                r#"{{"id":"{id}","created":86400,"items":[{{"kind":"build-folder","path":"{path}","bytes":2048}}]}}"#
+            ),
+        )
+        .unwrap();
+    };
+    plan("20260101-000001", "a");
+    plan("20260101-000002", "b");
+    plan("20260101-000003", "c");
+    // 000001: the item was moved into quarantine, then the journal write never happened.
+    let q1 = h.join("agentdisk/quarantine/20260101-000001");
+    fs::create_dir_all(q1.join("000-a")).unwrap();
+    // 000002: same, on another volume (the fallback folder next to the item).
+    let side = projects.join(".agentdisk-quarantine");
+    fs::create_dir_all(side.join("20260101-000002-000-b")).unwrap();
+    // 000003: nothing was moved.
+
+    let (code, out, err) = run(&h, &["plans", "--prune"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        out.contains("Removed plan 20260101-000003 (not applied)"),
+        "{out}"
+    );
+    assert!(!out.contains("Removed plan 20260101-000001"), "{out}");
+    assert!(!out.contains("Removed plan 20260101-000002"), "{out}");
+    assert!(dir.join("20260101-000001.json").exists());
+    assert!(dir.join("20260101-000002.json").exists());
+    assert!(!dir.join("20260101-000003.json").exists());
+    fs::remove_dir_all(&h).unwrap();
+}
+
+#[test]
 fn plans_prune_removes_only_plans_nobody_needs() {
     let h = tmp("plans-prune");
     let dir = h.join("agentdisk/plans");
