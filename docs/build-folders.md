@@ -12,6 +12,7 @@ agentdisk recognizes a folder only when at least one of its marker files is next
 | `.mypy_cache` | Python | `pyproject.toml`, `mypy.ini`, `setup.cfg` | — | automatic |
 | `.ruff_cache` | Python | `pyproject.toml`, `ruff.toml`, `.ruff.toml` | — | automatic |
 | `target` | Rust | `Cargo.toml` | — | `cargo build` |
+| `target` | Maven | `pom.xml` | — | `mvn package` |
 | `.dart_tool` | Dart | `pubspec.yaml` | — | `dart pub get / flutter pub get` |
 | `.godot` | Godot | `project.godot` | `godot` | full reimport when the Godot editor opens |
 | `.import` | Godot 3 | `project.godot` | `godot` | full reimport when the Godot editor opens |

@@ -185,7 +185,10 @@ pub fn advise(r: &Report) -> Vec<Advice> {
     // 1. Identical dependency trees (same folder type + same lockfile).
     let mut groups: BTreeMap<(String, String, u64), Vec<(PathBuf, u64)>> = BTreeMap::new();
     for e in &r.eco {
-        if !matches!(e.rule.dir, "node_modules" | ".venv" | "venv" | "target") {
+        if !matches!(
+            (e.rule.dir, e.rule.ecosystem),
+            ("node_modules" | ".venv" | "venv", _) | ("target", "rust")
+        ) {
             continue;
         }
         const LOCKS: &[&str] = &[

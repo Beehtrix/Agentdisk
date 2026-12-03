@@ -92,6 +92,13 @@ pub const RULES: &[EcoRule] = &[
         rebuild: "cargo build",
     },
     EcoRule {
+        dir: "target",
+        ecosystem: "maven",
+        markers: &["pom.xml"],
+        editor: None,
+        rebuild: "mvn package",
+    },
+    EcoRule {
         dir: ".dart_tool",
         ecosystem: "dart",
         markers: &["pubspec.yaml"],
@@ -250,7 +257,7 @@ fn marker_present(dir: &Path, names: &HashSet<String>, marker: &str) -> bool {
     } else if marker.contains('/') {
         dir.join(marker).is_file()
     } else {
-        names.contains(marker)
+        names.contains(marker) && dir.join(marker).is_file()
     }
 }
 
@@ -340,7 +347,13 @@ mod tests {
         let web = root.join("web");
         fs::create_dir_all(web.join("node_modules/lodash")).unwrap();
         fs::write(web.join("package.json"), "{}").unwrap();
-        fs::create_dir_all(root.join("notes/target")).unwrap(); // no Cargo.toml
+        fs::create_dir_all(root.join("notes/target")).unwrap(); // no project marker
+        for (project, marker) in [("java", "pom.xml"), ("rust", "Cargo.toml")] {
+            fs::create_dir_all(root.join(project).join("target/classes")).unwrap();
+            fs::write(root.join(project).join(marker), "").unwrap();
+        }
+        fs::create_dir_all(root.join("directory-marker/pom.xml")).unwrap();
+        fs::create_dir_all(root.join("directory-marker/target")).unwrap();
         let game = root.join("game");
         fs::create_dir_all(game.join(".godot/imported")).unwrap();
         fs::write(game.join("project.godot"), "").unwrap();
@@ -381,14 +394,23 @@ mod tests {
         assert_eq!(dart_rule.rebuild, "dart pub get / flutter pub get");
         assert_eq!(dart_rule.editor, None);
         assert!(rule_for(&unmarked_dart).is_none());
-        assert!(
-            !kinds.contains(&"target"),
-            "target without Cargo.toml must be ignored"
-        );
+        let targets: Vec<_> = scan.eco.iter().filter(|e| e.rule.dir == "target").collect();
+        assert_eq!(targets.len(), 2);
+        for (project, ecosystem, rebuild) in [
+            ("java", "maven", "mvn package"),
+            ("rust", "rust", "cargo build"),
+        ] {
+            let path = crate::paths::canon(&root.join(project).join("target"));
+            let found = targets.iter().find(|e| e.path == path).unwrap();
+            assert_eq!(found.rule.ecosystem, ecosystem);
+            let rule = rule_for(&path).unwrap();
+            assert_eq!((rule.ecosystem, rule.rebuild), (ecosystem, rebuild));
+        }
         assert_eq!(scan.repos.len(), 1);
         assert_eq!(scan.linked.len(), 1);
         assert!(rule_for(&crate::paths::canon(&web.join("node_modules"))).is_some());
         assert!(rule_for(&root.join("notes/target")).is_none());
+        assert!(rule_for(&root.join("directory-marker/target")).is_none());
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -399,18 +421,13 @@ mod tests {
 
         for rule in RULES {
             let row_prefix = format!("| `{}` |", rule.dir);
-            let row = docs
-                .lines()
-                .find(|line| line.starts_with(&row_prefix))
-                .unwrap_or_else(|| panic!("docs/build-folders.md is missing `{}`", rule.dir));
-
-            for marker in rule.markers {
-                assert!(
-                    row.contains(&format!("`{marker}`")),
-                    "docs/build-folders.md is missing marker `{marker}` for `{}`",
-                    rule.dir
-                );
-            }
+            assert!(
+                docs.lines().any(|row| row.starts_with(&row_prefix)
+                    && rule.markers.iter().all(|m| row.contains(&format!("`{m}`")))),
+                "docs/build-folders.md is missing a row for {} with markers {:?}",
+                rule.dir,
+                rule.markers
+            );
         }
     }
 }
