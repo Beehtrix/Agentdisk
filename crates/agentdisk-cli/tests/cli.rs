@@ -1022,6 +1022,63 @@ fn mcp_over_stdio() {
 }
 
 #[test]
+fn playwright_relative_downloads_stay_out_of_build_plans() {
+    let h = tmp("playwright-cache");
+    let project = h.join("package");
+    let other = h.join("scripts");
+    let browsers = project.join("target/ms-playwright");
+    fs::create_dir_all(&browsers).unwrap();
+    fs::create_dir_all(&other).unwrap();
+    fs::write(project.join("Cargo.toml"), "").unwrap();
+    fs::write(browsers.join("browser"), "fixture").unwrap();
+    let invoke = |command: &str, extra: &[&str]| {
+        let output = bin(&h)
+            .current_dir(&other)
+            .env("INIT_CWD", &project)
+            .env(
+                "PLAYWRIGHT_BROWSERS_PATH",
+                "target/missing/../ms-playwright",
+            )
+            .arg(command)
+            .arg("-p")
+            .arg(&project)
+            .arg("--json")
+            .args(extra)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        agentdisk_core::json::parse(std::str::from_utf8(&output.stdout).unwrap()).unwrap()
+    };
+    let report = invoke("scan", &[]);
+    let data = report.get("agents").unwrap().as_arr().unwrap();
+    assert!(data.iter().any(
+        |a| a.get("adapter").and_then(|v| v.as_str()) == Some("playwright")
+            && a.get("class").and_then(|v| v.as_str()) == Some("download")
+    ));
+    let plan = invoke("plan", &["--build-days", "0"]);
+    assert!(plan.get("items").unwrap().as_arr().unwrap().is_empty());
+    assert!(plan
+        .get("skipped")
+        .unwrap()
+        .as_arr()
+        .unwrap()
+        .iter()
+        .any(|s| s
+            .get("reason")
+            .and_then(|v| v.as_str())
+            .is_some_and(|reason| reason.contains("tool download"))));
+    #[cfg(unix)]
+    {
+        let outside = h.join("shared-browsers");
+        fs::rename(&browsers, &outside).unwrap();
+        std::os::unix::fs::symlink(&outside, &browsers).unwrap();
+        let plan = invoke("plan", &["--build-days", "0"]);
+        assert!(plan.get("items").unwrap().as_arr().unwrap().is_empty());
+    }
+    fs::remove_dir_all(h).unwrap();
+}
+
+#[test]
 fn adapters_and_check() {
     let h = tmp("adapters");
     let (code, out, _) = run(&h, &["adapters"]);

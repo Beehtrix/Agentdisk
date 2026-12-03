@@ -272,6 +272,41 @@ fn dir_entries(a: &Adapter) -> impl Iterator<Item = &PathEntry> {
         .filter(|e| e.applies_here() && e.kind == Kind::Dir)
 }
 
+pub(crate) fn download_paths(adapters: &[Adapter]) -> Vec<PathBuf> {
+    adapters
+        .iter()
+        .flat_map(dir_entries)
+        .filter(|e| e.class == Class::Download)
+        .flat_map(|e| paths::expand(&e.template))
+        .collect()
+}
+
+pub(crate) fn keep_downloads(path: &Path, downloads: &[PathBuf]) -> Result<(), String> {
+    fn location_key(path: &Path) -> PathBuf {
+        let resolved = paths::canon(path);
+        if cfg!(windows) || cfg!(target_os = "macos") {
+            if let Some(name) = resolved.to_str() {
+                return PathBuf::from(name.to_lowercase());
+            }
+        }
+        resolved
+    }
+
+    let candidate = location_key(path);
+    for download in downloads {
+        // A parent can contain a link to the download rather than the download
+        // itself. Resolve each ancestor to keep that link in place as well.
+        if candidate.starts_with(location_key(download))
+            || download
+                .ancestors()
+                .any(|p| location_key(p).starts_with(&candidate))
+        {
+            return Err(format!("overlaps a tool download: {}", display(download)));
+        }
+    }
+    Ok(())
+}
+
 fn agent_running(adapter: &Adapter, procs: &[String]) -> bool {
     adapter.processes.iter().any(|p| process_matches(procs, p))
 }
@@ -360,6 +395,7 @@ pub fn make_plan(report: &Report, opts: &PlanOptions) -> Plan {
     let mut skipped = Vec::new();
     let mut hints = Vec::new();
     let mut planned_wt: Vec<String> = Vec::new();
+    let downloads = download_paths(&report.adapters);
 
     if opts.worktrees {
         for w in &report.worktrees {
@@ -368,7 +404,9 @@ pub fn make_plan(report: &Report, opts: &PlanOptions) -> Plan {
                 w.agent,
                 w.branch.as_deref().unwrap_or("(detached)")
             );
-            match check_worktree(w, now, opts.worktree_days) {
+            match keep_downloads(&w.path, &downloads)
+                .and_then(|()| check_worktree(w, now, opts.worktree_days))
+            {
                 Ok(reason) => {
                     planned_wt.push(paths::slashed(&w.path));
                     items.push(PlanItem {
@@ -406,13 +444,15 @@ pub fn make_plan(report: &Report, opts: &PlanOptions) -> Plan {
                 continue; // removed together with its worktree
             }
             let label = format!("{} ({})", e.rule.dir, e.rule.ecosystem);
-            match check_build(
-                &e.path,
-                e.totals.idle_days(now),
-                e.totals.reclaimable_bytes,
-                opts.build_days,
-                &procs,
-            ) {
+            match keep_downloads(&e.path, &downloads).and_then(|()| {
+                check_build(
+                    &e.path,
+                    e.totals.idle_days(now),
+                    e.totals.reclaimable_bytes,
+                    opts.build_days,
+                    &procs,
+                )
+            }) {
                 Ok(reason) => items.push(PlanItem {
                     kind: ItemKind::Build,
                     path: e.path.clone(),
@@ -446,15 +486,18 @@ pub fn make_plan(report: &Report, opts: &PlanOptions) -> Plan {
             let label = format!("{} {}", a.agent, a.what);
             let adapter = report.adapters.iter().find(|x| x.id == a.adapter);
             let running = adapter.is_some_and(|ad| agent_running(ad, &procs));
-            let reason = agent_cache_eligibility(
-                &a.totals,
-                now,
-                opts.worktree_days,
-                &a.agent,
-                running,
-                None,
-            )
-            .map(|idle| format!("regenerable {}, idle {}", a.what, util::age(Some(idle))));
+            let reason = keep_downloads(&a.path, &downloads)
+                .and_then(|()| {
+                    agent_cache_eligibility(
+                        &a.totals,
+                        now,
+                        opts.worktree_days,
+                        &a.agent,
+                        running,
+                        None,
+                    )
+                })
+                .map(|idle| format!("regenerable {}, idle {}", a.what, util::age(Some(idle))));
             match reason {
                 Ok(reason) => items.push(PlanItem {
                     kind: ItemKind::AgentCache,
@@ -956,6 +999,7 @@ fn recheck(
     if !item.path.exists() {
         return Err("no longer exists".into());
     }
+    keep_downloads(&item.path, &download_paths(adapters))?;
     let t = size::measure(&item.path, threads).map_err(|e| e.to_string())?;
     if t.newest_mtime > item.newest_mtime {
         return Err("changed since the plan was made".into());
