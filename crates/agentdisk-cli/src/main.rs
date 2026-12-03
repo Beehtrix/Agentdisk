@@ -278,6 +278,7 @@ fn each_folder(
                 failed = true;
                 if json {
                     all.push(Value::obj(vec![
+                        ("schema_version", 1u64.into()),
                         ("path", p.as_str().into()),
                         ("error", e.into()),
                     ]));
@@ -310,6 +311,7 @@ fn cmd_size(rest: &[String]) -> Result<ExitCode, CliError> {
     each_folder(&a, |p| {
         let t = size::measure(Path::new(p), threads).map_err(|e| format!("{p}: {e}"))?;
         let v = Value::obj(vec![
+            ("schema_version", 1u64.into()),
             ("path", p.into()),
             ("files", t.files.into()),
             ("dirs", t.dirs.into()),
@@ -656,6 +658,7 @@ fn cmd_adapters(rest: &[String]) -> Result<ExitCode, CliError> {
             .iter()
             .map(|ad| {
                 Value::obj(vec![
+                    ("schema_version", 1u64.into()),
                     ("id", ad.id.as_str().into()),
                     ("name", ad.name.as_str().into()),
                     ("vendor", ad.vendor.as_str().into()),
