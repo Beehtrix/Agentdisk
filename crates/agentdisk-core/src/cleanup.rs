@@ -631,18 +631,20 @@ pub fn check_plan_id(id: &str) -> Result<(), String> {
 pub fn load(id: &str) -> Result<Plan, String> {
     let dir = plans_dir();
     let id = if id == "latest" {
-        let mut ids: Vec<String> = fs::read_dir(&dir)
+        fs::read_dir(&dir)
             .map_err(|_| "no plans yet; run `agentdisk plan` first".to_string())?
             .flatten()
-            .filter_map(|e| {
-                e.file_name()
-                    .to_string_lossy()
-                    .strip_suffix(".json")
-                    .map(str::to_string)
+            .filter_map(|entry| {
+                if !entry.file_type().ok()?.is_file() {
+                    return None;
+                }
+                let name = entry.file_name();
+                let id = name.to_str()?.strip_suffix(".json")?;
+                check_plan_id(id).ok()?;
+                Some((entry.metadata().ok()?.modified().ok()?, id.to_owned()))
             })
-            .collect();
-        ids.sort();
-        ids.pop()
+            .max()
+            .map(|(_, id)| id)
             .ok_or("no plans yet; run `agentdisk plan` first")?
     } else {
         id.to_string()

@@ -484,12 +484,17 @@ fn cmd_apply(rest: &[String]) -> Result<ExitCode, CliError> {
 fn cmd_restore(rest: &[String]) -> Result<ExitCode, CliError> {
     let a = parse(rest, &[], &[])?;
     if a.has("help") || a.pos.is_empty() {
-        outln!("agentdisk restore <plan-id>\n\nMoves a plan's quarantined items back to where they were.")?;
+        outln!("agentdisk restore <plan-id>\n\nMoves a plan's quarantined items back to where they were.\nUse an explicit plan ID from `agentdisk quarantine`; restore does not accept 'latest'.")?;
         return Ok(if a.pos.is_empty() && !a.has("help") {
             ExitCode::from(2)
         } else {
             ExitCode::SUCCESS
         });
+    }
+    if a.pos[0] == "latest" {
+        return Err(CliError::Message(
+            "restore does not accept 'latest'; choose a plan ID from `agentdisk quarantine`".into(),
+        ));
     }
     cleanup::check_plan_id(&a.pos[0])?;
     let (done, problems) = cleanup::restore(&a.pos[0]);

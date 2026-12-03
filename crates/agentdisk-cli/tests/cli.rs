@@ -542,6 +542,33 @@ fn apply_and_purge_refuse_without_a_terminal() {
 }
 
 #[test]
+fn latest_plan_uses_file_time_within_the_same_day() {
+    let h = tmp("latest-plan");
+    let dir = h.join("agentdisk/plans");
+    fs::create_dir_all(&dir).unwrap();
+    for (id, seconds) in [
+        ("20260101-ffffff", 1_770_000_000),
+        ("20260101-000000", 1_770_000_010),
+    ] {
+        let path = dir.join(format!("{id}.json"));
+        fs::write(&path, format!(r#"{{"id":"{id}","items":[]}}"#)).unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))
+            .unwrap();
+    }
+    let (code, out, err) = run(&h, &["apply", "latest", "--dry-run"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("20260101-000000"), "{out}");
+    let (code, _, err) = run(&h, &["restore", "latest"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("agentdisk quarantine"), "{err}");
+    fs::remove_dir_all(h).unwrap();
+}
+
+#[test]
 fn plans_lists_saved_plans_newest_first() {
     let h = tmp("plans");
     let (code, out, err) = run(&h, &["plans"]);
