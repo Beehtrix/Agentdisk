@@ -241,6 +241,7 @@ pub(crate) fn check_build(
         ));
     }
     match git::is_ignored(path) {
+        None if rule.ecosystem == "maven" => return Err("not in a git worktree".into()),
         Some(false) => return Err("not ignored by git".into()),
         Some(true) if git::has_tracked(path) => return Err("contains files tracked by git".into()),
         _ => {}
@@ -1336,6 +1337,19 @@ pub fn plan_now(opts: &PlanOptions) -> (Plan, Report) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn maven_target_requires_git_to_confirm_it_is_ignored() {
+        let project = crate::testutil::temp_dir("maven-outside-git");
+        let target = project.join("target");
+        fs::create_dir(&target).unwrap();
+        fs::write(project.join("pom.xml"), "<project/>").unwrap();
+        assert_eq!(
+            check_build(&target, Some(30), 1024, 14, &[]),
+            Err("not in a git worktree".into())
+        );
+        fs::remove_dir_all(project).unwrap();
+    }
 
     #[test]
     fn ignored_entry_rules() {
