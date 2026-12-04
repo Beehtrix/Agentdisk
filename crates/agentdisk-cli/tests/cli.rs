@@ -745,6 +745,58 @@ fn plans_prune_keeps_a_plan_whose_apply_stopped_before_the_journal() {
 }
 
 #[test]
+fn plans_prune_keeps_a_restored_plan_whose_reapply_moved_an_item_before_the_journal() {
+    let h = tmp("plans-prune-reapply");
+    let dir = h.join("agentdisk/plans");
+    fs::create_dir_all(&dir).unwrap();
+    let projects = h.join("projects");
+    fs::create_dir_all(&projects).unwrap();
+    let plan = |id: &str| {
+        let a = projects.join("a").to_string_lossy().replace('\\', "\\\\");
+        let b = projects.join("b").to_string_lossy().replace('\\', "\\\\");
+        fs::write(
+            dir.join(format!("{id}.json")),
+            format!(
+                r#"{{"id":"{id}","created":86400,"items":[{{"kind":"build-folder","path":"{a}","bytes":2048}},{{"kind":"build-folder","path":"{b}","bytes":2048}}]}}"#
+            ),
+        )
+        .unwrap();
+    };
+    // Both plans were applied and restored (journal: restored, entry gone), then applied
+    // again: item b was moved, but the journal write never happened.
+    for id in ["20260101-000001", "20260101-000002"] {
+        plan(id);
+        let q = h.join("agentdisk/quarantine").join(id);
+        write_journal_state(
+            &q,
+            &[(&projects.join("a"), &q.join("000-a"))],
+            0,
+            "restored",
+        );
+    }
+    let q1 = h.join("agentdisk/quarantine/20260101-000001");
+    fs::create_dir_all(q1.join("001-b")).unwrap();
+    // The same, on another volume: the fallback folder next to the item.
+    let side = projects.join(".agentdisk-quarantine");
+    fs::create_dir_all(side.join("20260101-000002-001-b")).unwrap();
+
+    let (code, out, err) = run(&h, &["plans", "--prune"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(!out.contains("Removed plan"), "{out}");
+    assert!(dir.join("20260101-000001.json").exists(), "{out}");
+    assert!(dir.join("20260101-000002.json").exists(), "{out}");
+
+    // Once the leftovers are gone the restored plans are unused again.
+    fs::remove_dir_all(q1.join("001-b")).unwrap();
+    fs::remove_dir_all(&side).unwrap();
+    let (code, out, err) = run(&h, &["plans", "--prune"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("Removed plan 20260101-000001"), "{out}");
+    assert!(out.contains("Removed plan 20260101-000002"), "{out}");
+    fs::remove_dir_all(&h).unwrap();
+}
+
+#[test]
 fn plans_prune_removes_only_plans_nobody_needs() {
     let h = tmp("plans-prune");
     let dir = h.join("agentdisk/plans");

@@ -786,14 +786,26 @@ pub struct PruneReport {
 
 /// True when what is in quarantine for the plan is unknown, so its plan file must
 /// stay: the journal file cannot be read in full (not JSON, not a list, or with an
-/// entry `read_journal` drops), or there is no journal but an item was moved.
+/// entry `read_journal` drops), or an item was moved that the journal does not
+/// record (there is no journal, or `apply` stopped before it wrote the new entry
+/// into one that `restore` or `purge` had left behind).
 fn journal_unreadable(plan_id: &str) -> bool {
     match fs::read_to_string(journal_path(plan_id)) {
-        Ok(text) => json::parse(&text)
-            .ok()
-            .and_then(|v| v.as_arr().map(<[Value]>::len))
-            .is_none_or(|n| n != read_journal(plan_id).len()),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => moved_without_journal(plan_id),
+        Ok(text) => {
+            let journal = read_journal(plan_id);
+            json::parse(&text)
+                .ok()
+                .and_then(|v| v.as_arr().map(<[Value]>::len))
+                .is_none_or(|n| n != journal.len())
+                || moved_without_journal(
+                    plan_id,
+                    &journal
+                        .iter()
+                        .map(|e| e.quarantine.clone())
+                        .collect::<Vec<_>>(),
+                )
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => moved_without_journal(plan_id, &[]),
         Err(_) => true,
     }
 }
@@ -802,12 +814,14 @@ fn journal_unreadable(plan_id: &str) -> bool {
 /// journal (it stopped between the move and the write): the plan's quarantine
 /// folder holds an entry, or an item's parent holds the same-volume fallback
 /// `.agentdisk-quarantine/<plan>-<NNN>-<name>`. The plan file is then the only
-/// record of where the item came from.
-fn moved_without_journal(plan_id: &str) -> bool {
+/// record of where the item came from. `known` are the quarantine paths the
+/// journal already records; only an entry outside them counts.
+fn moved_without_journal(plan_id: &str, known: &[PathBuf]) -> bool {
     let in_quarantine = fs::read_dir(quarantine_dir().join(plan_id))
         .map(|d| {
-            d.flatten()
-                .any(|e| e.file_name().to_str().is_some_and(is_entry_name))
+            d.flatten().any(|e| {
+                e.file_name().to_str().is_some_and(is_entry_name) && !known.contains(&e.path())
+            })
         })
         .unwrap_or(false);
     if in_quarantine {
@@ -822,8 +836,10 @@ fn moved_without_journal(plan_id: &str) -> bool {
     plan.items.iter().any(|item| {
         item.path.parent().is_some_and(|parent| {
             fs::read_dir(parent.join(".agentdisk-quarantine")).is_ok_and(|d| {
-                d.flatten()
-                    .any(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+                d.flatten().any(|e| {
+                    e.file_name().to_string_lossy().starts_with(&prefix)
+                        && !known.contains(&e.path())
+                })
             })
         })
     })
